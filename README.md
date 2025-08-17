@@ -1,4 +1,6 @@
-
+<p align="center">
+  <img src="assets/banner.png" alt="StudyFocus Pro Banner" width="100%" />
+</p>
 
 ## 📄 README.md (for GitHub)
 
@@ -94,6 +96,7 @@ PRs are welcome! Ideas to improve:
 ```
 
 ---
+
 
 
 
