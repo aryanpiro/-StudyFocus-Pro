@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>StudyFocus Pro Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body {
+      margin: 0;
+      font-family: Arial, sans-serif;
+      display: flex;
+      height: 100vh;
+      background: #f5f6fa;
+    }
+    .side {
+      flex: 1;
+      background: #2f3640;
+      color: white;
+      padding: 20px;
+    }
+    .main {
+      flex: 3;
+      padding: 20px;
+      overflow-y: auto;
+    }
+    h1, h2 {
+      margin-top: 0;
+    }
+    .stat-box {
+      background: #353b48;
+      padding: 10px;
+      margin: 10px 0;
+      border-radius: 8px;
+    }
+    canvas {
+      background: white;
+      border-radius: 8px;
+      padding: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="side">
+    <h1>📊 Dashboard</h1>
+    <p><b>Student:</b> demo user</p>
+    <div class="stat-box">
+      <p id="todayFocus">Today’s Focus: --%</p>
+      <p id="weekFocus">This Week: --%</p>
+      <p id="monthFocus">This Month: --%</p>
+    </div>
+    <button onclick="loadLogs()">🔄 Refresh Data</button>
+  </div>
+
+  <div class="main">
+    <h2>Focus Trends</h2>
+    <canvas id="dailyChart" height="120"></canvas>
+    <h2>Weekly Overview</h2>
+    <canvas id="weeklyChart" height="120"></canvas>
+    <h2>Monthly Overview</h2>
+    <canvas id="monthlyChart" height="120"></canvas>
+  </div>
+
+  <script>
+     const urlParams = new URLSearchParams(window.location.search);
+  const sessionId = urlParams.get("session_id") || "student_demo";
+
+  async function loadLogs() {
+    try {
+      const res = await fetch("http://127.0.0.1:8000/download_logs?session_id=" + sessionId);
+      if (!res.ok) {
+        document.getElementById("todayFocus").textContent = "No logs found yet.";
+        return;
+      }
+      const csv = await res.text();
+      processLogs(csv);
+    } catch (err) {
+      console.error("Error loading logs:", err);
+    }
+  }
+   // Replace with actual session id
+
+   
+    function processLogs(csv) {
+      const rows = csv.trim().split("\n").slice(1); // remove header
+      const data = rows.map(r => {
+        const [ts, status] = r.split(",");
+        return { ts: new Date(ts), status };
+      });
+
+      // Daily stats
+      const today = new Date();
+      const todayLogs = data.filter(d => d.ts.toDateString() === today.toDateString());
+      const todayFocusPct = focusPercent(todayLogs);
+
+      // Weekly stats
+      const weekStart = new Date(today);
+      weekStart.setDate(today.getDate() - today.getDay());
+      const weekLogs = data.filter(d => d.ts >= weekStart);
+      const weekFocusPct = focusPercent(weekLogs);
+
+      // Monthly stats
+      const monthLogs = data.filter(d => d.ts.getMonth() === today.getMonth() && d.ts.getFullYear() === today.getFullYear());
+      const monthFocusPct = focusPercent(monthLogs);
+
+      document.getElementById("todayFocus").textContent = "Today’s Focus: " + todayFocusPct + "%";
+      document.getElementById("weekFocus").textContent = "This Week: " + weekFocusPct + "%";
+      document.getElementById("monthFocus").textContent = "This Month: " + monthFocusPct + "%";
+
+      // Charts
+      drawCharts(data);
+    }
+
+    function focusPercent(logs) {
+      if (logs.length === 0) return 0;
+      const focused = logs.filter(d => d.status === "Focused").length;
+      return Math.round((focused / logs.length) * 100);
+    }
+
+    function drawCharts(data) {
+      const ctxDaily = document.getElementById("dailyChart").getContext("2d");
+      const ctxWeekly = document.getElementById("weeklyChart").getContext("2d");
+      const ctxMonthly = document.getElementById("monthlyChart").getContext("2d");
+
+      // Daily chart (hourly focus)
+      const hours = Array.from({ length: 24 }, (_, i) => i);
+      const dailyFocus = hours.map(h => {
+        const logs = data.filter(d => d.ts.getHours() === h);
+        return focusPercent(logs);
+      });
+
+      new Chart(ctxDaily, {
+        type: 'line',
+        data: {
+          labels: hours.map(h => h + ":00"),
+          datasets: [{ label: "Focus %", data: dailyFocus, borderColor: "green", fill: false }]
+        }
+      });
+
+      // Weekly chart (per day)
+      const days = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+      const weeklyFocus = days.map((d, i) => {
+        const logs = data.filter(l => l.ts.getDay() === i);
+        return focusPercent(logs);
+      });
+
+      new Chart(ctxWeekly, {
+        type: 'bar',
+        data: {
+          labels: days,
+          datasets: [{ label: "Focus %", data: weeklyFocus, backgroundColor: "blue" }]
+        }
+      });
+
+      // Monthly chart (per date)
+      const dates = [...new Set(data.map(l => l.ts.getDate()))].sort((a,b)=>a-b);
+      const monthlyFocus = dates.map(day => {
+        const logs = data.filter(l => l.ts.getDate() === day);
+        return focusPercent(logs);
+      });
+
+      new Chart(ctxMonthly, {
+        type: 'bar',
+        data: {
+          labels: dates.map(d => d.toString()),
+          datasets: [{ label: "Focus %", data: monthlyFocus, backgroundColor: "orange" }]
+        }
+      });
+    }
+
+    loadLogs();
+  </script>
+</body>
+</html>

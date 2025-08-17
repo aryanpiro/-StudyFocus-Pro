@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>StudyFocus Pro</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: Arial, sans-serif;
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+      background: #f5f6fa;
+    }
+    .main {
+      flex: 3;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 16px;
+    }
+    .side {
+      flex: 1;
+      background: #2f3640;
+      color: #fff;
+      padding: 15px;
+      overflow-y: auto;
+    }
+    .side h2 {
+      text-align: center;
+      margin-top: 0;
+      color: #ffb347;
+    }
+    video {
+      border: 2px solid #444;
+      border-radius: 8px;
+      max-width: 92%;
+      background: #000;
+    }
+    #controls {
+      display: flex;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    button {
+      padding: 10px 18px;
+      font-size: 14px;
+      border-radius: 6px;
+      border: none;
+      cursor: pointer;
+      background: #273c75;
+      color: white;
+    }
+    button:disabled {
+      background: #718093;
+      cursor: not-allowed;
+    }
+    #status {
+      margin-top: 10px;
+      font-weight: bold;
+      padding: 6px 10px;
+      border-radius: 6px;
+    }
+    #status.ok { background: #d4f7d0; color: #0a7c2f; }
+    #status.bad { background: #ffe0e0; color: #c0392b; }
+    #alerts {
+      margin-top: 10px;
+      font-weight: bold;
+      font-size: 16px;
+      min-height: 24px;
+    }
+    .log-entry {
+      background: #353b48;
+      margin: 5px 0;
+      padding: 8px;
+      border-radius: 6px;
+      font-size: 14px;
+    }
+    .alert-flash { animation: flash 1s infinite; }
+    @keyframes flash {
+      0% { color: #ff6b6b; }
+      50% { color: #ffe66d; }
+      100% { color: #ff6b6b; }
+    }
+  </style>
+</head>
+<body>
+  <div class="main">
+    <h1>📚 StudyFocus Pro</h1>
+
+    <video id="video" autoplay playsinline></video>
+
+    <div id="status" class="ok">Status: Waiting…</div>
+    <div id="alerts"></div>
+
+    <div id="controls">
+      <button id="startBtn">▶ Start Monitoring</button>
+      <button id="stopBtn" disabled>⏹ Stop Monitoring</button>
+      <button id="dashboardBtn">📊 Go to Dashboard</button>
+    </div>
+  </div>
+
+  <div class="side">
+    <h2>⚡ Alerts & Records</h2>
+    <div id="log"></div>
+  </div>
+
+  <audio id="alertSound">
+    <source src="https://actions.google.com/sounds/v1/alarms/beep_short.ogg" type="audio/ogg">
+  </audio>
+
+  <script>
+    const video = document.getElementById('video');
+    const statusDiv = document.getElementById('status');
+    const alertsDiv = document.getElementById('alerts');
+    const logDiv = document.getElementById('log');
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const dashBtn = document.getElementById('dashboardBtn');
+    const alertSound = document.getElementById('alertSound');
+
+    let ws = null;
+    let intervalId = null;
+    let stream = null;
+
+    const sessionId = "student_" + Date.now();
+
+    dashBtn.onclick = () => {
+      // open dashboard with this session id
+      window.location.href = "dashboard.html?session_id=" + encodeURIComponent(sessionId);
+    };
+
+    startBtn.onclick = startMonitoring;
+    stopBtn.onclick = stopMonitoring;
+
+    async function startMonitoring() {
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+
+      try {
+        // Camera
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+        video.srcObject = stream;
+
+        // WS
+        ws = new WebSocket("ws://127.0.0.1:8000/ws");
+
+        ws.onopen = () => {
+          setStatus("✅ Connected to server.", true);
+          // Send frames every second
+          intervalId = setInterval(captureAndSend, 1000);
+        };
+
+        ws.onmessage = (event) => {
+          const data = JSON.parse(event.data);
+          if (data.error) {
+            setStatus("❌ " + data.error, false);
+            return;
+          }
+
+          setStatus(`Detections: ${data.detections.length} | Time: ${data.perf_ms} ms`, true);
+
+          if (data.alerts && data.alerts.length > 0) {
+            alertsDiv.classList.add("alert-flash");
+            alertsDiv.innerHTML = data.alerts.map(a => "🚨 " + a).join("<br>");
+            playAlert();
+            addLogEntry(data.alerts.join(", "));
+            sendLog("Distracted", data.alerts.join(", "));
+            statusDiv.classList.remove("ok"); statusDiv.classList.add("bad");
+          } else {
+            alertsDiv.classList.remove("alert-flash");
+            alertsDiv.textContent = "✅ Focused";
+            sendLog("Focused", "No alerts");
+            statusDiv.classList.remove("bad"); statusDiv.classList.add("ok");
+          }
+        };
+
+        ws.onclose = () => {
+          setStatus("⚠ Disconnected from server.", false);
+          stopMonitoring();
+        };
+      } catch (err) {
+        console.error(err);
+        setStatus("❌ Could not access camera or server.", false);
+        startBtn.disabled = false;
+        stopBtn.disabled = true;
+      }
+    }
+
+    function stopMonitoring() {
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+
+      if (intervalId) { clearInterval(intervalId); intervalId = null; }
+
+      if (ws && ws.readyState === WebSocket.OPEN) ws.close();
+      ws = null;
+
+      if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+        stream = null;
+      }
+
+      alertsDiv.textContent = "";
+      setStatus("Stopped.", true);
+    }
+
+    function captureAndSend() {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      if (!video.videoWidth || !video.videoHeight) return;
+
+      const canvas = document.createElement("canvas");
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(video, 0, 0);
+      const dataUrl = canvas.toDataURL("image/jpeg");
+      ws.send(JSON.stringify({ frame: dataUrl }));
+    }
+
+    function addLogEntry(text) {
+      const entry = document.createElement("div");
+      entry.className = "log-entry";
+      entry.textContent = new Date().toLocaleTimeString() + " - " + text;
+      logDiv.prepend(entry);
+    }
+
+    function playAlert() {
+      try { alertSound.currentTime = 0; alertSound.play(); } catch {}
+    }
+
+    async function sendLog(status, details) {
+      try {
+        await fetch("http://127.0.0.1:8000/log_event?session_id=" + sessionId, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            timestamp: new Date().toISOString(),
+            status: status,
+            details: details
+          })
+        });
+      } catch (e) {
+        // ignore logging errors on UI
+      }
+    }
+
+    function setStatus(text, ok) {
+      statusDiv.textContent = text;
+      statusDiv.classList.toggle("ok", !!ok);
+      statusDiv.classList.toggle("bad", !ok);
+    }
+  </script>
+</body>
+</html>
+
